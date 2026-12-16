@@ -20,6 +20,8 @@ writeFileSync(file, JSON.stringify({
     id: 'a1', num: 1, frameId: 'f1', comment: 'Increase heading size', resolved: false,
     xPct: 20, yPct: 30, color: 'orange', edits: {},
     element: {selector: 'h1', text: 'Hello', screenshot: `data:image/png;base64,${screenshot}`},
+    replies: [{id: 'r1', author: 'agent', agent: 'Codex', text: 'Made it 32 px.', createdAt: '2026-10-19T10:00:00.000Z'},
+              {id: 'r2', author: 'user', text: 'Can it be bolder?', createdAt: '2026-10-19T10:05:00.000Z'}],
   }, {
     id: 'a2', num: 2, frameId: 'f1', comment: 'Tighten this card grid', resolved: false,
     xPct: 10, yPct: 40, area: {wPct: 30, hPct: 20}, color: 'blue', edits: {},
@@ -82,6 +84,10 @@ try {
   assert.equal(detail.result.content[1].data, screenshot);
   const brief = await request(4, 'tools/call', {name: 'get_agent_brief', arguments: {}});
   assert.match(brief.result.content[0].text, /Increase heading size/);
+  assert.match(brief.result.content[0].text, /Codex: Made it 32 px\./);
+  assert.match(brief.result.content[0].text, /User: Can it be bolder\?\n  → The user replied last; answer with reply_to_comment\./);
+  assert.equal(payload.comments[0].awaitingReply, true);
+  assert.deepEqual(payload.comments[0].replies.map(r => r.author), ['agent', 'user']);
   assert.match(brief.result.content[0].text, /Section: Onboarding/);
   assert.match(brief.result.content[0].text, /User-selected reference: Home · frame_id: f1/);
   assert.match(brief.result.content[0].text, /height, radius, color, font and padding/);

@@ -40,6 +40,14 @@ import os
         var frameImage: FrameImageUpdate? = nil
         var simulatorCapture: SimulatorRequest? = nil
         var simulatorCaptures: [SimulatorRequest]? = nil
+        var reply: ReplyRequest? = nil
+    }
+    /// An agent's answer or report in a comment's thread. Always allowed:
+    /// it only adds text, is attributed to the agent and can be undone.
+    struct ReplyRequest: Codable {
+        let commentID: String
+        let text: String
+        var agentName: String? = nil
     }
     struct SimulatorRequest: Codable {
         let frameID: String
@@ -62,9 +70,9 @@ import os
             .appendingPathComponent(hash)
     }
 
-    /// Follows the Settings opt-in: the request folder exists, and is watched,
-    /// only while either kind of agent mutation is allowed. Without the folder the MCP
-    /// server answers immediately that the setting is off.
+    /// The request folder exists and is watched while the project is open:
+    /// agent replies need no opt-in. Status, image and capture requests are
+    /// still checked against their own Settings permissions.
     func start() {
         guard !started, let url = document?.fileURL else { return }
         started = true
@@ -82,13 +90,16 @@ import os
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         defaultsObserver = nil
         watcher?.cancel(); watcher = nil
+        // Without the folder the MCP server answers at once that the project
+        // is not open, instead of waiting for a reply that will never come.
+        if let directory { try? FileManager.default.removeItem(at: directory) }
     }
 
     /// Starts or stops watching to match the current permission.
     func updateActivation() {
         guard started, let directory else { return }
         if !simulatorPermission() { captureTask?.cancel() }
-        if permission() || frameImagesPermission() || simulatorPermission() {
+        if started {
             guard watcher == nil else { return }
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -121,6 +132,10 @@ import os
         guard request.simulatorCapture == nil, request.simulatorCaptures == nil else { throw SimulatorCapture.failure("Use the native capture request handler.") }
         guard request.deadline > now.timeIntervalSince1970, request.deadline <= now.timeIntervalSince1970 + 30 else {
             throw ConnectionSettingsError.message("Request expired. Read the comments again and retry.")
+        }
+        if let reply = request.reply {
+            try applyReply(reply, request: request, to: document, now: now)
+            return
         }
         if let update = request.frameImage {
             guard imagesAllowed else { throw ConnectionSettingsError.message("Frame image changes are disabled. Enable Allow agents to update frame images in Web Frames Settings.") }
@@ -171,6 +186,35 @@ import os
         }
         document.workspace.setAgentCommentStatuses(ids: ids, resolved: request.resolved, date: now)
     }
+    /// Adds an agent reply. A retried request whose reply already landed
+    /// (the agent timed out waiting) is not added twice.
+    static func applyReply(_ reply: ReplyRequest, request: Request, to document: WebFramesDocument, now: Date) throws {
+        guard request.comments.isEmpty, !request.resolved, request.frameImage == nil else {
+            throw ConnectionSettingsError.message("Invalid reply request.")
+        }
+        let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= CommentReply.maxLength else {
+            throw ConnectionSettingsError.message("Provide reply text of 1–\(CommentReply.maxLength) characters.")
+        }
+        guard let comment = document.workspace.annotations.first(where: { $0.id == reply.commentID }) else {
+            throw ConnectionSettingsError.message("Unknown or deleted comment. Read the comments again.")
+        }
+        let name = agentName(reply.agentName)
+        if let last = comment.replies.last, last.author == .agent, last.agentName == name, last.text == text { return }
+        document.workspace.addReply(commentID: comment.id, text: text, author: .agent, agentName: name, date: now)
+    }
+
+    /// Readable agent name from the MCP client ("claude-code" → "Claude Code").
+    static func agentName(_ raw: String?) -> String {
+        let cleaned = (raw ?? "").filter { $0.isLetter || $0.isNumber || " -_.".contains($0) }.prefix(40)
+        let known = ["claude-code": "Claude Code", "claude": "Claude", "codex": "Codex", "codex-mcp-client": "Codex",
+                     "cursor": "Cursor", "windsurf": "Windsurf"]
+        if let name = known[cleaned.lowercased()] { return name }
+        let words = cleaned.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")
+            .split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return words.isEmpty ? "Agent" : words.joined(separator: " ")
+    }
+
     static func imageBytes(_ value: String) -> Data? {
         guard value.hasPrefix("data:image/"), let comma = value.firstIndex(of: ","),
               value[..<comma].hasSuffix(";base64") else { return nil }
@@ -265,7 +309,10 @@ import os
                         self?.busy = false
                         defer { self?.drain() }
                         let success: [String: Any]
-                        if let update = request.frameImage, let bytes = Self.imageBytes(update.dataURL) {
+                        if let reply = request.reply {
+                            let added = document.workspace.annotations.first { $0.id == reply.commentID }?.replies.last
+                            success = ["ok": true, "comment_id": reply.commentID, "reply_id": added?.id ?? ""]
+                        } else if let update = request.frameImage, let bytes = Self.imageBytes(update.dataURL) {
                             success = ["ok": true, "frame_id": update.frameID, "imageHash": Self.imageHash(bytes)]
                         } else {
                             success = ["ok": true, "ids": request.comments.map(\.id), "resolved": request.resolved]

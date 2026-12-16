@@ -9,7 +9,14 @@ struct CodexFixFileProposal: Codable, Equatable {
 struct CodexCommentFixProposal: Codable, Equatable {
     let summary: String
     let addressedCommentIDs: [String]
+    /// Per-comment report or answer, posted to each comment's thread.
+    var commentNotes: [CodexCommentNote]? = nil
     let files: [CodexFixFileProposal]
+}
+
+struct CodexCommentNote: Codable, Equatable {
+    let id: String
+    let note: String
 }
 
 struct CodexCommentContext: Codable, Equatable {
@@ -35,6 +42,8 @@ struct CodexCommentContext: Codable, Equatable {
     var referenceLabel: String? = nil
     var referenceStatus: String? = nil
     var referenceScreenshotIndex: Int? = nil
+    /// Earlier replies, oldest first ("User: …", "Claude Code: …").
+    var thread: [String]? = nil
 }
 
 struct CodexCommentFixPatchEntry {
@@ -279,7 +288,10 @@ enum CodexCommentContextBuilder {
                 referenceFrameID: referenceID,
                 referenceLabel: reference?.label,
                 referenceStatus: section == nil ? nil : reference != nil ? "available" : referenceID == nil ? "not_selected" : "unavailable",
-                referenceScreenshotIndex: reference.flatMap { imageIndices[$0.id] }
+                referenceScreenshotIndex: reference.flatMap { imageIndices[$0.id] },
+                thread: annotation.replies.isEmpty ? nil : annotation.replies.suffix(20).map {
+                    ($0.author == .user ? "User" : $0.displayAuthor) + ": " + String($0.text.prefix(1000))
+                }
             )
         }
         return (comments, images)

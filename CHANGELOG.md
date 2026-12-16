@@ -4,6 +4,37 @@ User-facing changes, newest first. Sparkle release notes are generated from
 this file (see Tools/updates/README.md), so write entries for users, not for
 reviewers. Internal refactors and test-only changes do not belong here.
 
+## 1.1.14 (19) — 2026-12-16
+
+### Added
+- Replies on comments. Open a comment to see its thread and write a reply
+  (Return sends, ⌥Return adds a line). Coding agents reply too: through the
+  new `reply_to_comment` MCP tool they answer your questions or report what
+  they changed and what they did not, attributed to the agent (for example
+  "Claude Code"). Built-in Fix leaves the same kind of note on each comment.
+  Replies only add text, so agents need no extra permission. Delete any reply
+  with the trash button that appears on hover (or right-click); Undo restores it.
+- The Comments list shows how many replies a comment has and who wrote last.
+  `list_comments` marks threads where you wrote last (`awaitingReply`) and the
+  agent brief asks the agent to answer them.
+- Hold the mouse wheel button to pan the canvas, like holding Space. It grabs
+  anywhere on the canvas, over frames too, and also works in comment mode.
+
+## 1.1.13 (18) — 2026-10-18
+
+### Fixed
+- Frames can be dragged again right after leaving comment mode. Placing a
+  comment left every frame in comment mode, so after switching back to
+  Select their headers and images would not grab until the next edit.
+- Keep frame drags active when the pointer leaves the original view, use the
+  final mouse-release position, and clear unfinished gestures when the window loses focus.
+- Keep link previews and drop targets under the pointer with sidebars and zoom.
+- Move the comment editor in the same direction as the pointer.
+
+### Changed
+- Show a grab cursor over draggable frame headers and images and a closed hand
+  while moving frames or the comment editor.
+
 ## 1.1.12 (17) — 2026-10-15
 
 ### Changed

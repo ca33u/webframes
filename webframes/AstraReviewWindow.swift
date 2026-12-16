@@ -442,6 +442,14 @@ final class AstraReviewWindow: NSWindowController, NSWindowDelegate {
         withTrustedSource { [weak self] in self?.startCommentFix(open: open) }
     }
 
+    private func postAgentNotes(_ notes: [CodexCommentNote], allowed: Set<String>) {
+        guard let workspace = project?.workspace else { return }
+        var seen = Set<String>()
+        for note in notes where allowed.contains(note.id) && seen.insert(note.id).inserted {
+            workspace.addReply(commentID: note.id, text: note.note, author: .agent, agentName: AgentProvider.current.productName)
+        }
+    }
+
     private func startCommentFix(open: [AnnotationModel]) {
         guard task == nil, let project else { return }
         do {
@@ -466,6 +474,9 @@ final class AstraReviewWindow: NSWindowController, NSWindowDelegate {
                 let proposal = try await client.fixComments(context.comments, images: context.images,
                     workspace: workspace, artifacts: artifacts) { self.statusLabel.stringValue = $0 }
                 try Task.checkCancellation()
+                // The agent's per-comment report or answer goes into each
+                // thread, whether or not the proposal changes files.
+                self.postAgentNotes(proposal.commentNotes ?? [], allowed: Set(open.map(\.id)))
                 if proposal.files.isEmpty {
                     self.reportFixStatus(proposal.summary.isEmpty ? "\(AgentProvider.current.name) could not map these comments to a safe code change. Check the source folder and describe the screen more precisely." : proposal.summary, error: true)
                     return

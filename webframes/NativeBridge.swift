@@ -164,6 +164,21 @@ final class NativeBridge: NSObject, WKScriptMessageHandler {
     /// with dock actions Swift-owned the envelope path is dead.
     func setFramesAnnotationMode(_ on: Bool) {
         frameManager.setAnnotationMode(on)
+        // Card baselines carry the mode too (it disables header and image
+        // drags while comments are placed). They were only rewritten on the
+        // next workspace change, so after placing a comment and switching
+        // back to Select the frames stayed undraggable. Refresh them now.
+        for (id, prev) in lastFrameCardState where prev.annotationMode != on {
+            lastFrameCardState[id] = FrameCardState(
+                id: prev.id, num: prev.num, label: prev.label,
+                sourceLabel: prev.sourceLabel, url: prev.url,
+                w: prev.w, h: prev.h,
+                selected: prev.selected, dropTarget: prev.dropTarget,
+                annotationMode: on, isImage: prev.isImage,
+                canRestoreLive: prev.canRestoreLive
+            )
+            frameManager.setCardChrome(id: id, state: renderCardState(for: id))
+        }
     }
 
     /// Re-render a single frame's chrome from the cached JS baseline

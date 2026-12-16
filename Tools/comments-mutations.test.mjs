@@ -4,7 +4,7 @@ import {mkdtemp, mkdir, writeFile, readFile, readdir, rm} from 'node:fs/promises
 import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {inboxFor,setCommentStatus,updateFrameImage,captureSimulatorFrame,captureSimulatorFrames,storedImage,MAX_IMAGE_BYTES} from './comments-mutations.mjs';
+import {inboxFor,setCommentStatus,replyToComment,updateFrameImage,captureSimulatorFrame,captureSimulatorFrames,storedImage,MAX_IMAGE_BYTES} from './comments-mutations.mjs';
 import {createHash} from 'node:crypto';
 
 test('batch capture sends bounded saved mixed-platform recipes and returns individual failures', async () => {
@@ -148,5 +148,27 @@ test('image updates reject invalid frames, paths, sizes and content; app failure
   await rm(inbox, {recursive: true});
   await assert.rejects(updateFrameImage(project, args, {base}), /Allow agents to update frame images/);
   assert.equal(await readFile(file, 'utf8'), 'original');
+ } finally { await rm(root, {recursive: true, force: true}); }
+});
+
+test('agent replies go through the open app without a Settings permission', async () => {
+ const root = await mkdtemp(path.join(os.tmpdir(), 'wf-reply-'));
+ try {
+  const file = path.join(root, 'board.webframes'); await writeFile(file, 'unchanged');
+  const project = {file, annotations: [{id: 'c1', comment: 'Is the title too big?'}]};
+  const base = path.join(root, 'requests'), inbox = inboxFor(file, base);
+  await assert.rejects(replyToComment(project, {id: 'c1', text: ''}, {base}), /1–4000/);
+  await assert.rejects(replyToComment(project, {id: 'zz', text: 'Hi'}, {base}), /Unknown comment/);
+  await assert.rejects(replyToComment(project, {id: 'c1', text: 'Hi'}, {base}), /^Error: Open this project in Web Frames first\.$/);
+  await mkdir(inbox, {recursive: true});
+  const pending = replyToComment(project, {id: 'c1', text: '  Reduced to 28 pt.  '}, {base, timeout: 2000, agentName: 'claude-code'});
+  let name;
+  for (let i = 0; i < 50 && !name; i++) { name = (await readdir(inbox)).find(n => n.endsWith('.request.json')); if (!name) await delay(20); }
+  const request = JSON.parse(await readFile(path.join(inbox, name), 'utf8'));
+  assert.deepEqual(request.reply, {commentID: 'c1', text: 'Reduced to 28 pt.', agentName: 'claude-code'});
+  assert.deepEqual(request.comments, []); assert.equal(request.resolved, false);
+  await writeFile(path.join(inbox, request.id + '.response.json'), JSON.stringify({ok: true, comment_id: 'c1', reply_id: 'r1'}));
+  assert.equal((await pending).reply_id, 'r1');
+  assert.equal(await readFile(file, 'utf8'), 'unchanged');
  } finally { await rm(root, {recursive: true, force: true}); }
 });

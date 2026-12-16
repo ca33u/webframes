@@ -143,7 +143,15 @@ import WebKit
             try await Task.sleep(for: .milliseconds(200))
             let expected = isUndo ? oldURL : newURL
             #expect(doc.workspace.frames[0].extras["imgUrl"] == .string(expected))
-            #expect(doc.hasUnautosavedChanges)
+            // AppKit may already have autosaved while this task yielded.
+            // A clean document is only valid if the inverse image is on disk:
+            // this still catches Undo incorrectly leaving changed pixels clean.
+            if !doc.hasUnautosavedChanges {
+                let (stored, _) = try DocumentPackage.read(FileWrapper(url: url))
+                let loaded = WorkspaceStore(); loaded.apply(stored)
+                #expect(loaded.frames.first?.extras["imgUrl"] == .string(expected),
+                        "Clean document must already contain the \(isUndo ? "Undo" : "Redo") image on disk")
+            }
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 doc.autosave(withImplicitCancellability: false) { error in
                     if let error { continuation.resume(throwing: error) } else { continuation.resume() }
@@ -238,7 +246,8 @@ import WebKit
         let loaded = WorkspaceStore(); loaded.apply(payload)
         #expect(loaded.frames[0].extras["imgUrl"] == .string(newURL))
         imagesAllowed = false; inbox.updateActivation()
-        #expect(!FileManager.default.fileExists(atPath: directory.path))
+        // The folder stays for agent replies; image requests are refused.
+        #expect(FileManager.default.fileExists(atPath: directory.path))
         #expect(throws: (any Error).self) { try CommentsMCPInbox.apply(request(try pixels(.blue), dataURL(old)), to: doc, allowed: true, imagesAllowed: false) }
     }
 

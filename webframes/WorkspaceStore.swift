@@ -235,6 +235,40 @@ final class WorkspaceStore {
         return p
     }
 
+    // MARK: - Comment replies
+
+    /// Appends a reply to a comment's thread. Returns nil for an unknown
+    /// comment or empty text.
+    @discardableResult
+    func addReply(commentID: String, text: String, author: CommentReply.Author,
+                  agentName: String? = nil, date: Date = Date()) -> CommentReply? {
+        let body = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(CommentReply.maxLength))
+        guard !body.isEmpty, let i = annotations.firstIndex(where: { $0.id == commentID }) else { return nil }
+        let previous = annotations[i].replies
+        let reply = CommentReply(id: "r" + UUID().uuidString, author: author,
+                                 agentName: author == .agent ? agentName : nil, text: body, createdAt: date)
+        annotations[i].replies = previous + [reply]
+        finish(.annotationRepliesChanged(id: commentID, previous: previous,
+                                         action: author == .agent ? "Agent Reply" : "Reply"))
+        return reply
+    }
+
+    func deleteReply(commentID: String, replyID: String) {
+        guard let i = annotations.firstIndex(where: { $0.id == commentID }) else { return }
+        let previous = annotations[i].replies
+        guard previous.contains(where: { $0.id == replyID }) else { return }
+        annotations[i].replies = previous.filter { $0.id != replyID }
+        finish(.annotationRepliesChanged(id: commentID, previous: previous, action: "Delete Reply"))
+    }
+
+    /// Undo/redo of thread edits.
+    func restoreReplies(commentID: String, _ replies: [CommentReply], action: String) {
+        guard let i = annotations.firstIndex(where: { $0.id == commentID }) else { return }
+        let current = annotations[i].replies
+        annotations[i].replies = replies
+        finish(.annotationRepliesChanged(id: commentID, previous: current, action: action))
+    }
+
     // MARK: - Sections
 
     /// Frame id → section id for frames inside a section.
@@ -806,4 +840,5 @@ enum WorkspaceMutation {
     case countersReset
     case sectionsChanged(previous: [SectionModel], action: String)
     case sectionCollapseChanged
+    case annotationRepliesChanged(id: String, previous: [CommentReply], action: String)
 }

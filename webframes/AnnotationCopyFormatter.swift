@@ -47,6 +47,9 @@ enum AnnotationCopyFormatter {
         var line = "\(num). \(elDesc)\(trimmedText)"
         line += "\n   Comment: \(comment.isEmpty ? "(none)" : comment)"
         if let area = annotation.areaSummary { line += "\n   Area: \(area)" }
+        for reply in annotation.replies {
+            line += "\n   ↳ \(reply.displayAuthor == "You" ? "User" : reply.displayAuthor): \(reply.text)"
+        }
 
         if let element {
             let attrs = (element["attributes"]).flatMap(dictValue) ?? [:]

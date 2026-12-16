@@ -779,14 +779,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTe
     ///     (dock buttons and panel controls keep working; links stay
     ///     clickable so the user can select a link while in pan mode).
     ///
-    /// Returns `nil` from the mousedown handler to consume the event
-    /// so downstream (FrameCardView mouseDown, canvasDeselect) doesn't
-    /// also run for the same gesture. Drag/up pass through unchanged
-    /// — AppKit needs the full leftMouseUp to clean up its gesture
-    /// state, and we don't want to block future clicks.
+    /// Empty-canvas presses are consumed here. Card presses reach their
+    /// hit view to choose drag, resize or link creation; once started,
+    /// this monitor owns their drag/up so tracking survives view changes.
     private func installCanvasPanDragMonitor() {
         guard canvasPanDragMonitor == nil else { return }
-        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp,
+                                           .otherMouseDown, .otherMouseDragged, .otherMouseUp]
         canvasPanDragMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             guard let self else { return event }
             return self.handleCanvasPanDrag(event)
@@ -806,7 +805,33 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTe
         // A drag that started on the toolbar never became a canvas gesture.
         if event.type == .leftMouseDown, isInWindowChrome(event) { return event }
 
+        // While the wheel button drives a pan, left-button events must not
+        // start a marquee or end the pan early.
+        if canvasHost.isMiddlePanDragging,
+           [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) { return nil }
+
         switch event.type {
+        case .otherMouseDown:
+            // Wheel-button press: temporary hand, like holding Space, but it
+            // grabs anywhere on the canvas — frames included.
+            guard event.buttonNumber == 2, !isInWindowChrome(event), !canvasHost.isModalPresented,
+                  !canvasHost.isCanvasGestureActive else { return event }
+            let hostPoint = canvasHost.convert(event.locationInWindow, from: nil)
+            guard canvasHost.bounds.contains(hostPoint),
+                  !canvasHost.isDockRegion(hostPoint), !canvasHost.isArrangementBarRegion(hostPoint),
+                  !canvasHost.isAnnotationPanelRegion(hostPoint),
+                  !splitViewController.isHitInSidePanel(event.locationInWindow),
+                  astraReviewWindow?.containsControl(at: event.locationInWindow) != true else { return event }
+            return canvasHost.beginPanDrag(at: event.locationInWindow, middleButton: true) ? nil : event
+        case .otherMouseDragged:
+            guard canvasHost.isMiddlePanDragging else { return event }
+            canvasHost.updatePanDrag(at: event.locationInWindow)
+            return nil
+        case .otherMouseUp:
+            guard event.buttonNumber == 2, canvasHost.isMiddlePanDragging else { return event }
+            canvasHost.updatePanDrag(at: event.locationInWindow)
+            canvasHost.endPanDrag()
+            return nil
         case .leftMouseDown:
             if canvasHost.isModalPresented { return event }
             let hostPoint = canvasHost.convert(event.locationInWindow, from: nil)
@@ -838,6 +863,20 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTe
             }
             return event
         case .leftMouseDragged:
+            // Once a card owns the press, keep its gesture at window level.
+            // Moving/repainting the original hit view must not lose drag/up.
+            if canvasHost.frameDragState != nil {
+                canvasHost.updateFrameDrag(clientX: event.locationInWindow.x, clientY: event.locationInWindow.y)
+                return nil
+            }
+            if canvasHost.frameResizeState != nil {
+                canvasHost.updateFrameResize(clientX: event.locationInWindow.x, clientY: event.locationInWindow.y)
+                return nil
+            }
+            if canvasHost.linkDragState != nil {
+                canvasHost.updateLinkDrag(clientX: event.locationInWindow.x, clientY: event.locationInWindow.y)
+                return nil
+            }
             if canvasHost.isSectionGestureActive { canvasHost.updateSectionGesture(event: event); return nil }
             if canvasHost.isMarqueeSelecting {
                 canvasHost.updateMarquee(at: canvasHost.convert(event.locationInWindow, from: nil)); return nil
@@ -846,6 +885,22 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTe
             canvasHost.updatePanDrag(at: event.locationInWindow)
             return nil  // consume so child views don't also drag.
         case .leftMouseUp:
+            // The release can be newer than the final drag event. Include it
+            // before committing so a fast drag never stops short of the mouse.
+            if canvasHost.frameDragState != nil {
+                canvasHost.updateFrameDrag(clientX: event.locationInWindow.x, clientY: event.locationInWindow.y)
+                canvasHost.endFrameDrag()
+                return nil
+            }
+            if canvasHost.frameResizeState != nil {
+                canvasHost.updateFrameResize(clientX: event.locationInWindow.x, clientY: event.locationInWindow.y)
+                canvasHost.endFrameResize()
+                return nil
+            }
+            if canvasHost.linkDragState != nil {
+                canvasHost.endLinkDrag(clientX: event.locationInWindow.x, clientY: event.locationInWindow.y)
+                return nil
+            }
             if canvasHost.isSectionGestureActive { canvasHost.endSectionGesture(); return nil }
             if canvasHost.isMarqueeSelecting { canvasHost.endMarquee(); return nil }
             guard canvasHost.isPanDragging else { return event }
@@ -1185,6 +1240,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSTe
     func windowDidResignKey(_ notification: Notification) {
         Log.doc.info("windowDidResignKey")
         canvasHost.setSpaceHeld(false)
+        canvasHost.cancelCardGestures()
         // Committing an in-progress edit when the window loses key avoids
         // the "user typed a new name, clicked away, closed without blur"
         // edge case: controlTextDidEndEditing fires via endEditing.

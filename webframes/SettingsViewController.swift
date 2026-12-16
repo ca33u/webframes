@@ -181,7 +181,7 @@ import UniformTypeIdentifiers
         claudeStatus.stringValue = "Not configured here · uses the existing Web Frames MCP server"
         claudeStatus.font = .systemFont(ofSize: 11); claudeStatus.textColor = WFDesign.text2
         card.addRow(claudeStatus)
-        card.addRow(SettingsUI.label("Available to all saved projects on this Mac. Claude selects a project from the list and reads its latest saved context. Read-only by default; the required runtime is included.", size: 11))
+        card.addRow(SettingsUI.label("Available to all saved projects on this Mac. Claude selects a project from the list and reads its latest saved context. Agents can always reply to comments; other changes need the permissions below. The required runtime is included.", size: 11))
         let toggle = NSButton(checkboxWithTitle: "Allow agents to resolve comments", target: self, action: #selector(changeMCPPermission(_:)))
         toggle.state = CommentsMCPInbox.isAllowed ? .on : .off
         toggle.setAccessibilityIdentifier("settings.mcp.allowResolve")

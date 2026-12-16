@@ -4,7 +4,7 @@ Compare and Fix comments run through a coding agent chosen in **Settings → Cod
 
 ## Comments MCP for Codex and Claude Code
 
-`comments-mcp.mjs` is a separate, read-only-by-default MCP server for the comments and frames saved in Web Frames projects. It exposes twelve tools:
+`comments-mcp.mjs` is a separate MCP server for the comments and frames saved in Web Frames projects. It exposes thirteen tools. Reads and comment replies always work; every other change is off until you allow it:
 
 - `list_projects` — find saved Web Frames projects and unresolved counts.
 - `list_sections` — read manually collected pools, their tasks, member ids and chosen references.
@@ -12,6 +12,7 @@ Compare and Fix comments run through a coding agent chosen in **Settings → Cod
 - `list_comments` — read the unresolved or resolved list with frame, URL, viewport, selector, and source-root context.
 - `get_comment` — read one full comment and return its attached screenshot when available.
 - `get_agent_brief` — produce a compact implementation brief for a coding agent.
+- `reply_to_comment` — add a reply to a comment's thread in an open project. Needs no permission: it only adds text, is attributed to the agent and supports Undo (see below).
 - `set_comment_status` — resolve or reopen comments in an open project; off until **Allow agents to resolve comments** is enabled (see below).
 - `list_frames` — list frame ids, types, dimensions, current image hashes, native `simulatorCapture` recipe summaries and legacy `flow`/`deeplink` fields.
 - `get_frame` — inspect a frame and its current image, including an updated screenshot.
@@ -32,7 +33,7 @@ and `/mcp` in Claude Code. Other clients get a config to copy.
 **Copy Desktop config** and **Copy Code command** remain available. Generated
 configuration points to Node and the MCP helper inside the installed app; no
 separate Node installation is needed. Keep Web Frames in Applications before
-setup so client paths stay valid. Setup does not enable comment writes, image updates or native captures.
+setup so client paths stay valid. Setup does not enable comment status changes, image updates or native captures.
 
 Client config formats/scopes follow the [Claude Code reference](https://code.claude.com/docs/en/mcp)
 and [MCP local-server guide](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
@@ -77,6 +78,10 @@ The Comments sidebar shows **Fix with Codex** (or **Fix with Claude**, after the
 5. Review the proposed files and replacements, then explicitly Apply or discard them.
 
 A single reviewed operation is limited to 8 existing files, 8 replacements per file and 32 replacements total. Web Frames checks every source hash before writing anything, captures the addressed live frames before Apply, saves approval evidence, reloads project frames, and captures fresh after evidence. It offers Undo while the applied files remain unchanged. Comments stay open until verified and resolved by the user, or by an agent when comment-status permission is explicitly enabled.
+
+## Comment replies
+
+`reply_to_comment` accepts `{ "project": "project-id", "id": "comment-id", "text": "…" }`, with 1–4000 characters of text. Keep the project open in Web Frames: the app validates the request, saves the reply and supports Undo. Replies are signed with the MCP client's name and never resolve the comment or edit source code. `list_comments` and `get_comment` return `replies` and `awaitingReply`, which is true when the user wrote last; `get_agent_brief` asks the agent to answer those threads.
 
 ## Comment status requests
 

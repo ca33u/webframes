@@ -58,11 +58,11 @@ def main():
             tools = request('tools/list')['tools']
             expected_tools = {
                 'list_projects', 'list_frames', 'get_frame', 'list_comments', 'get_comment',
-                'get_agent_brief', 'set_comment_status', 'list_sections', 'get_section',
+                'get_agent_brief', 'reply_to_comment', 'set_comment_status', 'list_sections', 'get_section',
                 'update_frame_image', 'capture_simulator_frame', 'capture_simulator_frames',
             }
             assert len(tools) == len(expected_tools) and {tool['name'] for tool in tools} == expected_tools
-            print('PASS: packaged MCP advertises all 12 tools, including saved native single/batch capture', flush=True)
+            print('PASS: packaged MCP advertises all 13 tools, including saved native single/batch capture', flush=True)
             for name, key, total, scope in [('list_projects','projects',261,{}), ('list_frames','frames',350,dict(project=board.stem)), ('list_comments','comments',950,dict(project=board.stem,status='all')), ('list_sections','sections',261,dict(project=board.stem))]:
                 cursor, ids, pages = None, [], 0
                 while True:

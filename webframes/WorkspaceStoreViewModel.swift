@@ -123,7 +123,9 @@ extension AnnotationInfo {
             selector: selector,
             screenshot: screenshot,
             resolutionNote: a.extras["resolvedBy"].flatMap { if case .string(let actor) = $0 { return (a.resolved ? "Resolved by " : "Reopened by ") + actor }; return nil },
-            editKeys: editKeys
+            editKeys: editKeys,
+            replyCount: a.replies.count,
+            lastReplyAuthor: a.replies.last?.displayAuthor
         )
     }
 }

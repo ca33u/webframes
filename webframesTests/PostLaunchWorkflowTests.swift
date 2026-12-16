@@ -153,15 +153,19 @@ import Testing
         let stored = try JSONDecoder().decode(DocumentPayload.self, from: Data(contentsOf: file.appendingPathComponent(DocumentPackage.documentName)))
         let loaded = WorkspaceStore(); loaded.apply(stored)
         #expect(loaded.annotations.first?.resolved == true)
-        // Turning the opt-in off removes the request folder, so the MCP server
-        // answers at once that the setting is off; nothing else is applied.
+        // Turning the opt-in off keeps the request folder (agent replies need
+        // no permission) but status requests are refused; nothing is applied.
         permitted = false
         inbox.updateActivation()
-        #expect(!fm.fileExists(atPath: directory.path))
-        #expect(doc.workspace.annotations.first?.resolved == true)
-        permitted = true
-        inbox.updateActivation()
         #expect(fm.fileExists(atPath: directory.path))
+        let refused = CommentsMCPInbox.Request(id: UUID().uuidString, deadline: Date().timeIntervalSince1970 + 10,
+            resolved: false, comments: [.init(id: doc.workspace.annotations[0].id, comment: doc.workspace.annotations[0].comment, resolved: true)])
+        #expect(throws: (any Error).self) { try CommentsMCPInbox.apply(refused, to: doc, allowed: false) }
+        #expect(doc.workspace.annotations.first?.resolved == true)
+        // Closing the project removes the folder, so the MCP server answers at
+        // once that the project is not open.
+        inbox.stop()
+        #expect(!fm.fileExists(atPath: directory.path))
     }
 
 }

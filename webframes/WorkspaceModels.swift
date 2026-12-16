@@ -572,3 +572,65 @@ extension SectionModel {
         return .object(o)
     }
 }
+
+// MARK: Comment replies
+
+/// One message in a comment's thread: a follow-up from the user, or an
+/// agent's answer or report ("done", "not done because…"). The thread is
+/// flat and ordered by time, like Figma and GitHub.
+struct CommentReply: Hashable {
+    enum Author: String { case user, agent }
+    var id: String
+    var author: Author
+    /// Shown for agent replies ("Claude Code", "Codex").
+    var agentName: String?
+    var text: String
+    var createdAt: Date
+
+    static let maxLength = 4000
+
+    var displayAuthor: String { author == .user ? "You" : (agentName?.isEmpty == false ? agentName! : "Agent") }
+}
+
+extension CommentReply {
+    nonisolated(unsafe) private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    init?(jsonValue: JSONValue) {
+        guard case .object(let o) = jsonValue,
+              case .string(let id) = o["id"] ?? .null,
+              case .string(let text) = o["text"] ?? .null else { return nil }
+        self.id = id
+        self.text = text
+        if case .string(let a) = o["author"] ?? .null, let author = Author(rawValue: a) { self.author = author } else { self.author = .user }
+        if case .string(let name) = o["agent"] ?? .null { self.agentName = name }
+        if case .string(let date) = o["createdAt"] ?? .null, let d = Self.iso.date(from: date) { self.createdAt = d }
+        else { self.createdAt = .distantPast }
+    }
+
+    var jsonValue: JSONValue {
+        var o: [String: JSONValue] = [
+            "id": .string(id), "author": .string(author.rawValue),
+            "text": .string(text), "createdAt": .string(Self.iso.string(from: createdAt)),
+        ]
+        if let agentName { o["agent"] = .string(agentName) }
+        return .object(o)
+    }
+}
+
+extension AnnotationModel {
+    /// The comment's thread, oldest first. Stored in `extras["replies"]`.
+    var replies: [CommentReply] {
+        get {
+            guard case .array(let items) = extras["replies"] ?? .null else { return [] }
+            return items.compactMap(CommentReply.init(jsonValue:))
+        }
+        set {
+            if newValue.isEmpty { extras.removeValue(forKey: "replies") }
+            else { extras["replies"] = .array(newValue.map(\.jsonValue)) }
+        }
+    }
+}

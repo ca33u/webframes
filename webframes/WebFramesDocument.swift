@@ -517,6 +517,10 @@ extension WebFramesDocument: WorkspaceStoreDelegate {
             undoManager.registerUndo(withTarget: self) { $0.workspace.moveFrame(id: id, to: origin) }
             undoManager.setActionName("Move Frames")
 
+        case .annotationRepliesChanged(let id, let previous, let action):
+            undoManager.registerUndo(withTarget: self) { $0.workspace.restoreReplies(commentID: id, previous, action: action) }
+            undoManager.setActionName(action)
+
         case .sectionsChanged(let previous, let action):
             undoManager.registerUndo(withTarget: self) { $0.workspace.restoreSections(previous, action: action) }
             undoManager.setActionName(action)

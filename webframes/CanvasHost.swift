@@ -228,23 +228,15 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
     /// at the workspace commit boundary.
     private static let minFrameDim: CGFloat = 200
 
-    /// Flip a `clientY` emitted by `FrameCardView` (window / contentView
-    /// coords, bottom-left origin because `CanvasHost.isFlipped` is
-    /// false) into the top-left coordinate system used by
-    /// `FrameModel.x/y`, `workspace.viewport.panX/panY`, and every
-    /// `frameAnchor` / `worldPoint` call downstream. `FrameCardView`
-    /// sources the coord from `event.locationInWindow`
-    /// which is the window's base (bottom-left) coord space — and since
-    /// `window.contentView === canvasHost`, flipping against
-    /// `canvasHost.bounds.height` is the exact transform.
-    ///
-    /// Same rationale as `DocumentWindowController.handleCanvasGesture`
-    /// flipping `locInHost.y` to `anchorY = canvasHost.bounds.height -
-    /// locInHost.y` for the zoom-around-cursor math. Applied at the
-    /// entry of every gesture-dispatch method below so internal state
-    /// (`startClient`, `currentWorld`, …) is always in top-left.
-    private func flipClientY(_ clientY: CGFloat) -> CGFloat {
-        bounds.height - clientY
+    /// Only for points already converted into this unflipped host.
+    private func flipClientY(_ hostY: CGFloat) -> CGFloat { bounds.height - hostY }
+
+    /// Gesture intents carry window-base points, while frame and link
+    /// geometry lives in the flipped frame layer. Convert through AppKit:
+    /// the canvas is offset by split panes and can sit below a title bar.
+    private func canvasClientPoint(x: CGFloat, y: CGFloat) -> CGPoint {
+        guard window != nil else { return CGPoint(x: x, y: flipClientY(y)) }
+        return frameLayer.convert(NSPoint(x: x, y: y), from: nil)
     }
 
     /// Start a frame drag. Called by `FrameManager.frameCard(_:didEmit:)`
@@ -264,16 +256,16 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
         }
         pendingAdditiveDeselect = nil
         guard selectedFrameIDs.contains(id) else { return }
-        let cy = flipClientY(clientY)
+        let client = canvasClientPoint(x: clientX, y: clientY)
         frameDragState = FrameDragState(
             id: id,
-            startClient: NSPoint(x: clientX, y: cy),
+            startClient: client,
             origins: Dictionary(uniqueKeysWithValues: (document?.workspace.frames ?? []).filter { selectedFrameIDs.contains($0.id) }.map { ($0.id, CGPoint(x: $0.x, y: $0.y)) }),
             anchorX: f.x, anchorY: f.y,
             currentX: f.x, currentY: f.y,
             deselectOnClick: deselectOnClick
         )
-
+        cursorNeedsUpdate()
     }
 
     /// Per-tick drag update. Computes new world-space origin from the
@@ -284,8 +276,8 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
               let workspace = document?.workspace else { return }
         let scale = workspace.viewport.scale
         guard scale > 0 else { return }
-        let cy = flipClientY(clientY)
-        var delta = CGPoint(x: (clientX - state.startClient.x) / scale, y: (cy - state.startClient.y) / scale)
+        let client = canvasClientPoint(x: clientX, y: clientY)
+        var delta = CGPoint(x: (client.x - state.startClient.x) / scale, y: (client.y - state.startClient.y) / scale)
         frameSnapGuides = []
         // A click must never move a card. Option temporarily bypasses attraction.
         if snap, !NSEvent.modifierFlags.contains(.option), hypot(delta.x, delta.y) * scale >= 3 {
@@ -307,6 +299,7 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
         state.currentY = state.anchorY + delta.y
         frameSnapGuideView.show(frameSnapGuides, viewport: workspace.viewport)
         frameDragState = state
+        NSCursor.closedHand.set()
         scheduleGesturePreview()
     }
 
@@ -318,6 +311,7 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
     func endFrameDrag() {
         guard let state = frameDragState else { return }
         frameDragState = nil
+        cursorNeedsUpdate()
         frameSnapGuides = []
         if let viewport = document?.workspace.viewport { frameSnapGuideView.show([], viewport: viewport) }
         endGesturePreview()
@@ -344,11 +338,11 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
     func beginFrameResize(id: String, mode: String,
                           clientX: CGFloat, clientY: CGFloat) {
         guard let f = document?.workspace.frame(id: id) else { return }
-        let cy = flipClientY(clientY)
+        let client = canvasClientPoint(x: clientX, y: clientY)
         frameResizeState = FrameResizeState(
             id: id,
             mode: mode,
-            startClient: NSPoint(x: clientX, y: cy),
+            startClient: client,
             anchorW: f.w, anchorH: f.h,
             currentW: f.w, currentH: f.h
         )
@@ -362,9 +356,9 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
               let workspace = document?.workspace else { return }
         let scale = workspace.viewport.scale
         guard scale > 0 else { return }
-        let cy = flipClientY(clientY)
-        let dx = (clientX - state.startClient.x) / scale
-        let dy = (cy - state.startClient.y) / scale
+        let client = canvasClientPoint(x: clientX, y: clientY)
+        let dx = (client.x - state.startClient.x) / scale
+        let dy = (client.y - state.startClient.y) / scale
         let rawW: CGFloat = state.mode == "bottom" ? state.anchorW : state.anchorW + dx
         let rawH: CGFloat = state.anchorH + dy
         state.currentW = max(Self.minFrameDim, rawW).rounded()
@@ -388,6 +382,23 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
         } else {
             refreshNativeViewsFromWorkspace()
         }
+    }
+
+    /// A window losing focus may never receive mouse-up. Drop transient
+    /// card gestures and their cursor without committing an unfinished move.
+    func cancelCardGestures() {
+        guard frameDragState != nil || frameResizeState != nil || linkDragState != nil else { return }
+        let target = linkDragState?.targetId
+        frameDragState = nil
+        frameResizeState = nil
+        linkDragState = nil
+        frameSnapGuides = []
+        endGesturePreview()
+        linkLayer.setPreviewLink(nil)
+        if let viewport = document?.workspace.viewport { frameSnapGuideView.show([], viewport: viewport) }
+        if let target { bridge.repaintFrameChrome(id: target) }
+        refreshNativeViewsFromWorkspace()
+        cursorNeedsUpdate()
     }
 
     /// Apply any in-flight drag/resize transient to a FrameModel. All
@@ -501,8 +512,8 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
                        clientX: CGFloat, clientY: CGFloat) {
         guard document?.workspace.frame(id: fromId) != nil else { return }
         let fromSide = LinkSide(rawValue: side) ?? .defaultFrom
-        let cy = flipClientY(clientY)
-        let world = worldPoint(clientX: clientX, clientY: cy)
+        let client = canvasClientPoint(x: clientX, y: clientY)
+        let world = worldPoint(clientX: client.x, clientY: client.y)
         linkDragState = LinkDragState(
             fromId: fromId,
             fromSide: fromSide,
@@ -528,8 +539,8 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
     func updateLinkDrag(clientX: CGFloat, clientY: CGFloat) {
         guard var state = linkDragState,
               let workspace = document?.workspace else { return }
-        let cy = flipClientY(clientY)
-        let world = worldPoint(clientX: clientX, clientY: cy)
+        let client = canvasClientPoint(x: clientX, y: clientY)
+        let world = worldPoint(clientX: client.x, clientY: client.y)
         if let target = frameAtWorldPoint(world, in: workspace.frames),
            target.id != state.fromId {
             let side = nearestFrameSide(of: target, toWorldPoint: world)
@@ -618,8 +629,8 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
         ))
     }
 
-    /// Translate a client-space point (already in host-view top-left
-    /// coords — callers flip via `flipClientY` at gesture entry) to
+    /// Translate a client-space point (already in frame-layer top-left
+    /// coords — converted from window space at gesture entry) to
     /// world space. Mirrors JS `clientToWorld(cx, cy) →
     /// {(cx-px)/scale, (cy-py)/scale}`. `panX`/`panY` are stored in
     /// top-left space, so the math and the inputs match directly.
@@ -703,10 +714,18 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
         let startClient: NSPoint
         let anchorPanX: CGFloat
         let anchorPanY: CGFloat
+        /// Started by the wheel button rather than Space/V + left button.
+        var middleButton = false
     }
     private var panDragState: PanDragState?
 
     var isPanDragging: Bool { panDragState != nil }
+    var isMiddlePanDragging: Bool { panDragState?.middleButton == true }
+    /// A left-button canvas gesture is in flight; the wheel button stays out of it.
+    var isCanvasGestureActive: Bool {
+        panDragState != nil || frameDragState != nil || frameResizeState != nil
+            || linkDragState != nil || isSectionGestureActive || isMarqueeSelecting
+    }
 
     /// Flip the V-lock pan cursor. Called from
     /// `NativeBridge.dock(_:didPerform:)` when the user clicks the pan
@@ -1426,14 +1445,15 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
     /// leftMouseDown monitor after it has confirmed the gesture is
     /// eligible (spaceHeld/panLocked active, click on empty canvas,
     /// no modal). Returns `true` if the drag started.
-    func beginPanDrag(at clientPoint: NSPoint) -> Bool {
+    func beginPanDrag(at clientPoint: NSPoint, middleButton: Bool = false) -> Bool {
         guard panDragState == nil, let workspace = document?.workspace else {
             return false
         }
         panDragState = PanDragState(
             startClient: clientPoint,
             anchorPanX: workspace.viewport.panX,
-            anchorPanY: workspace.viewport.panY
+            anchorPanY: workspace.viewport.panY,
+            middleButton: middleButton
         )
         cursorNeedsUpdate()
         return true
@@ -1472,24 +1492,24 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
         cursorNeedsUpdate()
     }
 
-    /// Poke the NSCursor state after any pan-related property changes
-    /// (spaceHeld, panLocked, panDragState). We don't use tracking
+    /// Poke the NSCursor state after pan or frame-drag changes
+    /// (spaceHeld, panLocked, panDragState, frameDragState). We don't use tracking
     /// areas for pan — the cursor is uniform across the whole canvas
     /// while either flag is on, so manually setting `NSCursor.current`
     /// when state flips is enough. `resetCursorRects` on the window
     /// reasserts the right arrow when the flags all clear.
     private func cursorNeedsUpdate() {
-        let wantGrab = spaceHeld || panLocked
+        let wantGrab = spaceHeld || panLocked || frameDragState != nil || panDragState != nil
         // Same WKWebView-IPC problem as annotation mode: NSCursor.set()
         // gets stomped by the WebContent process as soon as mouseMoved
         // reaches a frame's WKWebView. `PanCursorShield` sits above the
         // frame layer, owns hitTest during pan mode, and installs a
-        // cursor rect. While `spaceHeld || panLocked`, frames are not
-        // mouse-interactive — pan is the whole point.
-        panCursorShield.cursor = (panDragState != nil) ? .closedHand : .openHand
+        // cursor rect. During a frame drag it also prevents WebKit from
+        // replacing the grab cursor; the window monitor owns drag/up.
+        panCursorShield.cursor = (panDragState != nil || frameDragState != nil) ? .closedHand : .openHand
         panCursorShield.isHidden = !wantGrab
         window?.invalidateCursorRects(for: panCursorShield)
-        if panDragState != nil {
+        if panDragState != nil || frameDragState != nil {
             NSCursor.closedHand.set()
         } else if wantGrab {
             NSCursor.openHand.set()
@@ -2217,6 +2237,12 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
                                 frame: workspace.frame(id: ann.frameId))
         }
         annotationPanel.setAnnotations(infos)
+        // Keep an open comment card's thread current (own replies, agent
+        // answers arriving through MCP, undo).
+        if let modal = pinEditorModal, let id = modal.presentedCommentID,
+           let ann = workspace.annotations.first(where: { $0.id == id }) {
+            modal.updateReplies(ann.replies, forId: id)
+        }
 
         // Frames → sidebar is now driven by `FramesSidebarViewController`'s
         // own workspace observer (Phase 6e sidebar-refactor Step 1). The
@@ -3748,7 +3774,8 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
             id: ann.id, num: ann.num, color: ann.color,
             comment: ann.comment, elementLabel: elementLabel,
             screenshot: screenshot, computedStyles: styles,
-            edits: ann.edits, isNew: false, resolved: ann.resolved
+            edits: ann.edits, isNew: false, resolved: ann.resolved,
+            replies: ann.replies
         )
         presentPinEditor(payload)
     }
@@ -3825,6 +3852,14 @@ final class CanvasHost: NSView, AddFrameModalDelegate,
         document?.workspace.updateAnnotation(
             id: id, comment: comment, color: color, edits: edits)
         bridge.setAllFramesVisible(true)
+    }
+
+    func pinEditorDidAddReply(id: String, text: String) {
+        document?.workspace.addReply(commentID: id, text: text, author: .user)
+    }
+
+    func pinEditorDidDeleteReply(id: String, replyID: String) {
+        document?.workspace.deleteReply(commentID: id, replyID: replyID)
     }
 
     func pinEditorDidCancel(id: String, isNew: Bool) {

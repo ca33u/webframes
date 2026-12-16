@@ -1,4 +1,4 @@
-import {setCommentStatus, updateFrameImage, captureSimulatorFrame, captureSimulatorFrames, storedImage} from './comments-mutations.mjs';
+import {setCommentStatus, replyToComment, updateFrameImage, captureSimulatorFrame, captureSimulatorFrames, storedImage} from './comments-mutations.mjs';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
@@ -99,6 +99,12 @@ const tools = [
     description: 'Read a saved frame and its current image as MCP image content when available. Comment screenshots remain the original evidence; use this tool to inspect an updated image frame.',
     inputSchema: {type: 'object', properties: {project: projectProperty, frame_id: {type: 'string', minLength: 1, maxLength: 200}}, required: ['frame_id'], additionalProperties: false},
     annotations: {readOnlyHint: true},
+  },
+  {
+    name: 'reply_to_comment',
+    description: 'Reply in a comment\'s thread: answer the user\'s question, or report what you changed, what you did not change and why. The reply is attributed to you, saved by the open Web Frames project and can be undone by the user. It does not resolve the comment or edit source code. Read list_comments first; awaitingReply marks threads where the user wrote last.',
+    inputSchema: {type: 'object', properties: {project: projectProperty, id: {type: 'string', minLength: 1, maxLength: 200}, text: {type: 'string', minLength: 1, maxLength: 4000}}, required: ['id', 'text'], additionalProperties: false},
+    annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false},
   },
   {
     name: 'set_comment_status',
@@ -299,9 +305,25 @@ function publicComment(project, annotation) {
     },
     element,
     edits: annotation.edits || {},
+    replies: publicReplies(annotation),
+    // The user wrote last in the thread: an answer from the agent is expected.
+    awaitingReply: lastReplyAuthor(annotation) === 'user',
     origin: annotation.astraFindingID ? 'astra' : 'manual',
     astraFindingID: annotation.astraFindingID || null,
   };
+}
+
+function publicReplies(annotation) {
+  return (Array.isArray(annotation?.replies) ? annotation.replies : [])
+    .filter(r => r && typeof r.text === 'string')
+    .slice(-50)
+    .map(r => ({author: r.author === 'agent' ? 'agent' : 'user', agent: r.author === 'agent' ? (r.agent || 'Agent') : null,
+      text: r.text.slice(0, 4000), createdAt: typeof r.createdAt === 'string' ? r.createdAt : null}));
+}
+
+function lastReplyAuthor(annotation) {
+  const replies = publicReplies(annotation);
+  return replies.length ? replies[replies.length - 1].author : null;
 }
 
 function filteredAnnotations(project, status = 'open') {
@@ -413,6 +435,7 @@ async function callTool(name, args = {}) {
     return content;
   }
   if (name === 'set_comment_status') return textContent(await setCommentStatus(project, args));
+  if (name === 'reply_to_comment') return textContent(await replyToComment(project, args, {agentName: clientName}));
   if (name === 'list_comments') {
     const status = args.status || 'open';
     const page = paginate(filteredAnnotations(project, status), args, name + ':' + status, snapshot, a => publicComment(project, a));
@@ -459,9 +482,11 @@ async function callTool(name, args = {}) {
         `Element: ${comment.element.selector}`,
         ...(comment.element.area ? [areaLine(comment.element.area)] : []),
         `Comment: ${comment.comment || '(empty)'}`,
+        ...comment.replies.map(r => `  ${r.author === 'agent' ? r.agent : 'User'}: ${r.text}`),
+        ...(comment.awaitingReply ? ['  → The user replied last; answer with reply_to_comment.'] : []),
         '',
       ]),
-      'Inspect the source, implement the requested changes, run appropriate checks, and report which comment ids were addressed. Only use set_comment_status after verifying the fix and when the user has enabled comment changes in Web Frames Settings.',
+      'Inspect the source, implement the requested changes, run appropriate checks, and report which comment ids were addressed. Reply in each comment\'s thread with reply_to_comment: what you changed, what you did not change and why, or the answer to the user\'s question. Only use set_comment_status after verifying the fix and when the user has enabled comment changes in Web Frames Settings.',
       'For a section task requesting unification, inspect its member frames with get_frame and area comments with get_comment. Compare height, radius, color, font and padding in a table, then follow the user-selected reference. Do not infer a reference or treat the section task as permission to change unrelated code. If no reference is available, ask the user before unifying. With source access, make the change through the authorized review/apply workflow, rebuild and verify; refresh image frames with update_frame_image when enabled. Without source access, produce a reference specification. Report remaining differences and keep unresolved comments open.',
       'For image frames, use your own build and simulator/emulator tools to open the correct updated screen and capture a PNG or JPEG. Use update_frame_image with frame_id and the absolute image_path when frame image updates are enabled. Use get_frame for current pixels; get_comment keeps the original screenshot. Replacing an image does not resolve its comments.',
       'For frames with simulatorCapture, prefer capture_simulator_frame, or capture_simulator_frames for 1–20 saved frames: Web Frames runs the user-saved native recipes and replaces successful screenshots with one Undo. Check every batch result for failures. Requires the separate Allow agents to capture simulator screens permission. Saved test state prepares the account/data through user-saved actions and launch context, applies its theme temporarily and checks readiness before screen actions. Agents cannot override state values. Live preview is view-only in the native app, not an MCP capture or a saved video. Saved build settings also build and update-install the app first; local project build permission is required separately. Agents cannot override the project, build settings or commands. No tapflow is required. Legacy flow/deeplink fields remain available for optional external runners: flow is inline YAML or a path relative to the source project. Recipe data does not authorize unrelated actions. If navigation or capture fails, keep the current frame image and report the failure.',
@@ -472,6 +497,8 @@ async function callTool(name, args = {}) {
   throw new Error('Unknown tool');
 }
 
+// MCP client name from initialize, used to attribute agent replies.
+let clientName = '';
 const lines = createInterface({input: process.stdin, crlfDelay: Infinity});
 lines.on('line', async line => {
   let request;
@@ -481,6 +508,7 @@ lines.on('line', async line => {
     let result;
     switch (request.method) {
       case 'initialize':
+        clientName = typeof request.params?.clientInfo?.name === 'string' ? request.params.clientInfo.name.slice(0, 60) : '';
         result = {
           protocolVersion: request.params?.protocolVersion || '2024-11-05',
           capabilities: {tools: {}},

@@ -6,7 +6,7 @@ on one canvas, then pin precise feedback. Built-in web source fixes go through
 review and Apply; external coding agents use their own source tools and review.
 
 Download the signed build at [webframes.pro](https://www.webframes.pro).
-Current release: **1.1.12 (17)**, Developer ID signed and Apple notarized,
+Current release: **1.1.14 (19)**, Developer ID signed and Apple notarized,
 including PDF page import and the complete native iOS and Android simulator workflow.
 Already installed? Choose **Web Frames → Check for Updates…** in the Mac menu bar.
 See the [changelog](CHANGELOG.md) for changes and MCP compatibility notes, or browse
@@ -27,7 +27,9 @@ Use the filter button in the **Comments** header to hide resolved comments and t
   while it has not been edited again.
 - Collect variants in a section, choose the reference yourself and give the
   section a task for your coding agent.
-- Connect a local MCP client with the setup wizard. Comment status and screenshot
+- Discuss a comment in its thread. Built-in Fix and MCP agents report back there.
+- Connect a local MCP client with the setup wizard. Agents can add replies to comments
+  in an open project without a permission. Comment status and screenshot
   updates and native simulator captures require separate permissions, each off by default.
 - Capture iOS Simulator and Android Emulator screens directly. Choose an app,
   save tap/wait/type/swipe actions and refresh the same image frame with Undo.
@@ -141,7 +143,7 @@ folder. See `webframes/DocumentPackage.swift`.
 
 Built-in Compare and Fix give the agent a bounded, read-only source snapshot;
 the Apply button writes the reviewed patch. External MCP clients can read board
-context and, with your explicit settings, change comment status, replace frame
+context, add replies to comments in an open project and, with your explicit settings, change comment status, replace frame
 images or run saved native capture recipes. Local project builds have a separate
 permission. These controls do not govern an external agent’s own filesystem tools.
 The MCP server never writes your source files. See [SECURITY.md](SECURITY.md)

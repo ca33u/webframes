@@ -715,11 +715,19 @@ final class CardChromeHostView: NSView {
 // mouseDown override. That's exactly the gesture we want for "drag the
 // frame" (the old HTML rule was `if(e.target===.fh && !button/badge)`).
 final class DragCapableView: NSView {
-    var dragEnabled = true
+    var dragEnabled = true {
+        didSet {
+            if dragEnabled != oldValue { window?.invalidateCursorRects(for: self) }
+        }
+    }
     var onIntent: ((FrameCardIntent) -> Void)?
     var onSelect: ((FrameCardIntent) -> Void)?
 
     override var isFlipped: Bool { true }
+
+    override func resetCursorRects() {
+        if dragEnabled { addCursorRect(bounds, cursor: .openHand) }
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard dragEnabled else { super.mouseDown(with: event); return }
@@ -1460,7 +1468,7 @@ private final class InlineTextField: NSTextField {
     // the title is being edited.
     override func resetCursorRects() {
         if currentEditor() != nil { super.resetCursorRects() }
-        else { addCursorRect(bounds, cursor: .arrow) }
+        else { addCursorRect(bounds, cursor: .openHand) }
     }
 
     override func textDidEndEditing(_ notification: Notification) {

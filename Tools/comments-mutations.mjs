@@ -110,9 +110,19 @@ export async function setCommentStatus(project, args, {base, timeout = 12000} = 
   return sendRequest(project, {comments, resolved: args.resolved}, {base, timeout, setting: 'Allow agents to resolve comments'});
 }
 
+export async function replyToComment(project, args, {base, timeout = 12000, agentName = ''} = {}) {
+  const text = typeof args.text === 'string' ? args.text.trim() : '';
+  if (typeof args.id !== 'string' || !args.id || args.id.length > 200 || !text || text.length > 4000) {
+    throw Error('Provide a comment id and reply text of 1–4000 characters.');
+  }
+  if (!project.annotations.some(c => c.id === args.id)) throw Error('Unknown comment id. Read comments again.');
+  return sendRequest(project, {comments: [], resolved: false, reply: {commentID: args.id, text, agentName}},
+    {base, timeout, setting: null});
+}
+
 async function sendRequest(project, payload, {base, timeout = 12000, setting} = {}) {
   const directory = inboxFor(project.file, base);
-  if (!existsSync(directory)) throw Error(`Open this project in Web Frames first. Enable ${setting} in Settings.`);
+  if (!existsSync(directory)) throw Error(setting ? `Open this project in Web Frames first. Enable ${setting} in Settings.` : 'Open this project in Web Frames first.');
   const id = randomUUID();
   const request = path.join(directory, id + '.request.json');
   const reply = path.join(directory, id + '.response.json');

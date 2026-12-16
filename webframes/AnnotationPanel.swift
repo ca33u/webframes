@@ -25,6 +25,9 @@ struct AnnotationInfo {
     let screenshot: NSImage?   // decoded from a.element.screenshot data-URL
     var resolutionNote: String? = nil
     let editKeys: [String]     // Object.keys(a.edits) — for edit chips
+    /// Thread size and who wrote last ("You", "Claude Code"), for the row.
+    var replyCount: Int = 0
+    var lastReplyAuthor: String? = nil
 
     static func parse(_ dict: [String: Any]) -> AnnotationInfo? {
         guard let id = dict["id"] as? String,
@@ -689,6 +692,10 @@ private final class AnnotationCellView: NSTableCellView {
         var rest = "  " + a.frameLabel
         if let viewport = a.viewport { rest += " · " + viewport }
         if let note = a.resolutionNote { rest += " · " + note }
+        if a.replyCount > 0 {
+            rest += " · \(a.replyCount) \(a.replyCount == 1 ? "reply" : "replies")"
+            if let last = a.lastReplyAuthor { rest += ", last: " + last }
+        }
         meta.append(NSAttributedString(string: rest, attributes: [
             .font: NSFont.systemFont(ofSize: 11),
             .foregroundColor: NSColor.secondaryLabelColor,
